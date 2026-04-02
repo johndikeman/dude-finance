@@ -51,6 +51,8 @@
               google-cloud-sdk
               _1password-cli
               chromium
+              python3
+              python3Packages.pip
             ];
             shellHook = ''
               export PATH=$PWD/node_modules/.bin:$PATH

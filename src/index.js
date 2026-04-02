@@ -14,6 +14,8 @@ import { execSync, spawn } from "child_process";
 import stripAnsi from "strip-ansi";
 import * as SCHEDULER from "./scheduler.js";
 import * as SESSIONS from "./sessions.js";
+import { FreqtradeManager } from "./finance/manager.js";
+import { StrategyGenerator } from "./finance/strategy_generator.js";
 
 const client = new Client({
   intents: [
@@ -31,6 +33,9 @@ const CONFIG_FILE = path.join(CONFIG_DIR, "config.json");
 const LOG_FILE = path.join(CONFIG_DIR, "agent.log");
 const REPO_BRIEF_FILE = path.join(process.cwd(), "REPO_BRIEF.md");
 
+const financeManager = new FreqtradeManager(process.cwd());
+const strategyGenerator = new StrategyGenerator(path.join(process.cwd(), "freqtrade-data", "user_data", "strategies"));
+
 let MODEL_CODE = "gemini-3-flash-preview";
 let MODEL_PROVIDER = "google-gemini-cli";
 
@@ -45,14 +50,13 @@ function log(msg) {
 let config = {
   workDir: process.cwd(),
   autoNext: false,
+  financeUpdatesChannelId: null,
+  lastFinanceUpdate: 0,
 };
 
-let isRunning = false;
-let currentRunningTask = null;
-let pausedTaskInfo = null; // Store info about paused tasks for status display
-
 if (fs.existsSync(CONFIG_FILE)) {
-  config = JSON.parse(fs.readFileSync(CONFIG_FILE, "utf8"));
+  const loadedConfig = JSON.parse(fs.readFileSync(CONFIG_FILE, "utf8"));
+  config = { ...config, ...loadedConfig };
 }
 
 function saveConfig() {
@@ -212,6 +216,36 @@ const commands = [
           "The repository (owner/name, defaults to GITHUB_REPO env var)",
         ),
     ),
+  new SlashCommandBuilder()
+    .setName("finance-status")
+    .setDescription("Check the status of the freqtrade instance"),
+  new SlashCommandBuilder()
+    .setName("finance-start")
+    .setDescription("Start the freqtrade instance"),
+  new SlashCommandBuilder()
+    .setName("finance-stop")
+    .setDescription("Stop the freqtrade instance"),
+  new SlashCommandBuilder()
+    .setName("finance-set-channel")
+    .setDescription("Set the Discord channel for daily finance updates")
+    .addChannelOption((option) =>
+      option
+        .setName("channel")
+        .setDescription("The channel")
+        .setRequired(true),
+    ),
+  new SlashCommandBuilder()
+    .setName("finance-generate-strategy")
+    .setDescription("Generate a new freqtrade strategy")
+    .addStringOption((option) =>
+      option
+        .setName("name")
+        .setDescription("Strategy name")
+        .setRequired(true),
+    ),
+  new SlashCommandBuilder()
+    .setName("finance-rebalance")
+    .setDescription("Run the AI agent to rebalance strategies based on performance"),
 ];
 
 client.once("ready", async () => {
@@ -232,6 +266,12 @@ client.once("ready", async () => {
 
   // Check for ready scheduled tasks periodically (every 5 minutes)
   setInterval(checkAndRunScheduledTasks, 5 * 60 * 1000);
+
+  // Periodic Finance Updates (every hour)
+  setInterval(checkFinanceUpdates, 60 * 60 * 1000);
+
+  // Initial Check
+  checkFinanceUpdates();
 
   // Check GitHub PR comments for resume requests (every 5 minutes)
   setInterval(checkGitHubPRComments, 5 * 60 * 1000);
@@ -261,6 +301,39 @@ client.once("ready", async () => {
     }
   }
 });
+
+async function checkFinanceUpdates() {
+  if (!config.financeUpdatesChannelId) return;
+
+  const now = Date.now();
+  const ONE_DAY = 24 * 60 * 60 * 1000;
+
+  if (now - config.lastFinanceUpdate >= ONE_DAY) {
+    await sendDailyFinanceUpdate();
+    config.lastFinanceUpdate = now;
+    saveConfig();
+  }
+}
+
+async function sendDailyFinanceUpdate() {
+  if (!config.financeUpdatesChannelId) {
+    log("Daily finance update channel not configured.");
+    return;
+  }
+
+  try {
+    const channel = await client.channels.fetch(config.financeUpdatesChannelId);
+    if (!channel) {
+      log(`Channel ${config.financeUpdatesChannelId} not found.`);
+      return;
+    }
+
+    const summary = await financeManager.getDailySummary();
+    await channel.send(`📈 **Daily Finance Report** 📈\n\n${summary}`);
+  } catch (err) {
+    log(`Failed to send daily finance update: ${err.message}`);
+  }
+}
 
 // Check and run scheduled tasks
 async function checkAndRunScheduledTasks() {
@@ -630,6 +703,53 @@ client.on("interactionCreate", async (interaction) => {
     }
   }
 
+  if (commandName === "finance-status") {
+    const status = financeManager.getStatus();
+    const summary = await financeManager.getDailySummary();
+    await interaction.reply(`**Freqtrade Status:** ${status}\n\n${summary}`);
+  }
+
+  if (commandName === "finance-start") {
+    try {
+      await financeManager.start();
+      await interaction.reply("Freqtrade instance started.");
+    } catch (err) {
+      await interaction.reply(`Failed to start Freqtrade: ${err.message}`);
+    }
+  }
+
+  if (commandName === "finance-stop") {
+    await financeManager.stop();
+    await interaction.reply("Freqtrade instance stopped.");
+  }
+
+  if (commandName === "finance-set-channel") {
+    const channel = options.getChannel("channel");
+    config.financeUpdatesChannelId = channel.id;
+    saveConfig();
+    await interaction.reply(`Finance updates channel set to: <#${channel.id}>`);
+  }
+
+  if (commandName === "finance-generate-strategy") {
+    const name = options.getString("name");
+    try {
+      const filePath = strategyGenerator.generateStrategy(name);
+      await interaction.reply(`Strategy **${name}** generated at: \`${filePath}\``);
+    } catch (err) {
+      await interaction.reply(`Failed to generate strategy: ${err.message}`);
+    }
+  }
+
+  if (commandName === "finance-rebalance") {
+    const task = "Analyze freqtrade performance and rebalance strategies. Create new strategies or update parameters if needed for Hyperliquid.";
+    addTask(task);
+    await interaction.reply(`Rebalance task added: ${task}`);
+    
+    if (config.autoNext && !isRunning) {
+      runCycle();
+    }
+  }
+
   if (commandName === "help") {
     await interaction.reply(
       [
@@ -646,6 +766,12 @@ client.on("interactionCreate", async (interaction) => {
         `/resume <id> - Resume a paused task`,
         `/cancel <id> [type] - Cancel a task`,
         `/sessions - List active sessions`,
+        `/finance-status - Check freqtrade status`,
+        `/finance-start - Start freqtrade bot`,
+        `/finance-stop - Stop freqtrade bot`,
+        `/finance-set-channel - Set Discord update channel`,
+        `/finance-generate-strategy <name> - Generate strategy`,
+        `/finance-rebalance - Run AI rebalance`,
         `/restart - Restart the agent`,
         `/help - Show this message`,
       ].join("\n"),

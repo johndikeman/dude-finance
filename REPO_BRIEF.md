@@ -1,37 +1,23 @@
-# Dude Agent - Repository Brief
+# dude-finance
 
-## Purpose
-`dude` is a self-improving AI agent. It is a Discord bot that manages a task list in `tasks.md` and uses `pi-mono-agent` (the `pi` command) to execute tasks on its own codebase or external repositories.
+`dude-finance` is a fork of `dude`, an AI agent. It acts as a financial manager and quantitative trader using `freqtrade`.
 
-## Key Components
-- **`src/index.js`**: Entry point. It handles Discord slash commands, manages the task list, and spawns the `pi` agent process with a custom prompt.
-- **`tasks.md`**: A markdown file that serves as a task queue. Tasks are added via `/task` and marked as done by the agent upon completion.
-- **`package.json`**: Project metadata and dependencies (Discord.js, dotenv, etc.).
-- **`flake.nix` & `flake.lock`**: Nix configuration for environment reproducibility.
-- **`config.json`**: Local configuration storing the current working directory (`workDir`).
+## Key Features
+- **Freqtrade Management**: It can start, stop, and monitor a `freqtrade` instance.
+- **Strategy Generation**: It can generate custom `freqtrade` strategy files.
+- **Hyperliquid Integration**: Configured for cryptocurrency futures trading on Hyperliquid.
+- **Recurring Monitoring**: A daily agent summarizes performance and sends updates to Discord.
+- **Discord Integration**: Special slash commands for finance management.
 
-## Workflow
-1. **Task Addition**: Users add tasks via the `/task` slash command in Discord.
-2. **Task Execution**: The `/start` command triggers the agent to take the first pending task from `tasks.md`.
-3. **Agent Spawn**: `src/index.js` spawns a `pi` process using `google-gemini-cli`. The prompt provides context about the task, working directory, and self-improvement goals.
-4. **Implementation**: The `pi` agent works on the task, reporting progress via `[STATUS]` lines that are sent back to Discord.
-5. **Completion**: The agent is expected to:
-    - Create a feature branch.
-    - Implement and test changes.
-    - Commit and open a PR via `gh`.
-    - Mark the task as done in `tasks.md`.
-6. **PR Review**: The owner reviews and merges the PR.
+## Project Structure
+- `src/finance/`: Contains the finance manager and strategy generator logic.
+- `freqtrade-data/`: Contains `freqtrade` user data, strategies, and configurations.
+- `setup-finance.sh`: Script to install `freqtrade` and dependencies.
+- `flake.nix`: Includes `python3` for running `freqtrade`.
 
-## Tech Stack
-- **Language**: Node.js
-- **Harness**: `pi-mono-agent`
-- **Environment**: Nix (Flakes)
-- **Communication**: Discord.js
-- **LLM**: Gemini (via `google-gemini-cli`)
-- **Version Control**: Git & GitHub CLI (`gh`)
-
-## Common Operations
-- `/status`: Check current workDir and task queue.
-- `/workdir <path>`: Update the directory where the agent operates.
-- `/clone <repo>`: Clone a new repository and set it as the workDir.
-- `/restart`: Restarts the process (useful for applying updates).
+## Commands
+- `/finance-status`: Shows current bot status and performance summary.
+- `/finance-start`: Starts the `freqtrade` bot.
+- `/finance-stop`: Stops the `freqtrade` bot.
+- `/finance-set-channel`: Configures the channel for daily updates.
+- `/finance-generate-strategy`: Creates a new strategy Python file.
